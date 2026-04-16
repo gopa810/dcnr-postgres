@@ -1,0 +1,224 @@
+# ============================================================
+# Schema definition example — all supported features
+# Used by: dcnr.postgres.schema.deploy_schema()
+# ============================================================
+
+schema:
+  # ----------------------------------------------------------
+  # Schema name — used as prefix in every generated DDL
+  # ----------------------------------------------------------
+  name: myschema
+
+  # ----------------------------------------------------------
+  # sequences — created if not present in the database.
+  # The SQL body MUST reference the sequence as
+  #   <schema_name>.<sequence_name>
+  # ----------------------------------------------------------
+  sequences:
+    seq_user_id: >
+      CREATE SEQUENCE myschema.seq_user_id START 1000 INCREMENT BY 1;
+    seq_post_id: >
+      CREATE SEQUENCE myschema.seq_post_id START 1 INCREMENT BY 1;
+    seq_comment_id: >
+      CREATE SEQUENCE myschema.seq_comment_id START 1 INCREMENT BY 1;
+    seq_tag_id: >
+      CREATE SEQUENCE myschema.seq_tag_id START 1 INCREMENT BY 1;
+    seq_status_id: >
+      CREATE SEQUENCE myschema.seq_status_id START 1 INCREMENT BY 1;
+
+  # ----------------------------------------------------------
+  # functions — created if not present in the database.
+  # The SQL body MUST reference the function as
+  #   <schema_name>.<function_name>
+  # Typically used as trigger procedures (see TRIGGER: below)
+  # ----------------------------------------------------------
+  functions:
+    set_updated_at: |
+      CREATE OR REPLACE FUNCTION myschema.set_updated_at()
+      RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        NEW.updated_at = now();
+        RETURN NEW;
+      END;
+      $$;
+    slugify: |
+      CREATE OR REPLACE FUNCTION myschema.slugify()
+      RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        NEW.slug = lower(regexp_replace(NEW.title, '[^a-zA-Z0-9]+', '-', 'g'));
+        RETURN NEW;
+      END;
+      $$;
+
+# ==============================================================
+# tables
+#
+# Column definition syntax:
+#   <datatype> [ATTRIBUTE] [ATTRIBUTE] ...
+#
+# Attributes (any order, space-separated):
+#   PRIMARY             — single-column primary key
+#   PRIMARY(<name>)     — composite primary key group
+#   NOT NULL            — non-nullable (two-word token, keep the space)
+#   NULL                — explicitly nullable (default when omitted)
+#   UNIQUE              — single-column unique constraint
+#   UNIQUE(<name>)      — multi-column unique constraint group
+#   INDEX               — single-column B-tree index
+#   INDEX(<name>)       — multi-column index group
+#   AUTOINC(<schema.seq>) — nextval() default, implies NOT NULL
+#   DEFAULT:<value>     — literal column default (quote strings yourself)
+#   FOREIGN(<table>.<col>) — foreign key, ON DELETE CASCADE DEFERRABLE
+#   TRIGGER:<func>      — BEFORE INSERT OR UPDATE row trigger
+#   JIDX:<field>        — functional index on (col ->> 'field')
+#
+# Special pseudo-column keys (not treated as columns):
+#   __triggers          — mapping of trigger-name: verbatim CREATE TRIGGER SQL
+#   __data              — relative path to a seed data file (.yaml or .csv)
+# ==============================================================
+tables:
+
+  # ------------------------------------------------------------
+  # ref_status — simple reference / lookup table
+  # Demonstrates: AUTOINC, PRIMARY, NOT NULL, UNIQUE, __data
+  # ------------------------------------------------------------
+  ref_status:
+    id:    integer PRIMARY NOT NULL AUTOINC(myschema.seq_status_id)
+    code:  varchar(20) NOT NULL UNIQUE
+    label: varchar(80) NOT NULL
+    # Seed data is loaded only when the table is empty.
+    # Path is relative to the directory containing this YAML file.
+    __data: ref_status.yaml
+
+  # ------------------------------------------------------------
+  # users
+  # Demonstrates: AUTOINC, PRIMARY, NOT NULL, NULL, UNIQUE,
+  #               INDEX, DEFAULT, TRIGGER (column trigger),
+  #               JIDX (multiple JSON field indexes)
+  # ------------------------------------------------------------
+  users:
+    id:         integer PRIMARY NOT NULL AUTOINC(myschema.seq_user_id)
+    username:   varchar(80) NOT NULL UNIQUE
+    email:      varchar(255) NOT NULL UNIQUE
+    # Explicit NULL (nullable) — same as omitting NULL entirely
+    bio:        text NULL
+    active:     boolean NOT NULL DEFAULT:true
+    role:       varchar(20) NOT NULL DEFAULT:'member'
+    score:      numeric(6,2) NOT NULL DEFAULT:0.00
+    created_at: timestamptz NOT NULL DEFAULT:now()
+    # TRIGGER: attaches BEFORE INSERT OR UPDATE row trigger.
+    # Generated trigger name: t_users_updated_at_set_updated_at
+    updated_at: timestamptz NULL TRIGGER:set_updated_at
+    # JIDX: creates a functional index per field: (settings ->> 'field')
+    # Multiple JIDX tokens on one column each produce a separate index.
+    settings:   jsonb NULL JIDX:theme JIDX:locale JIDX:timezone
+
+  # ------------------------------------------------------------
+  # posts
+  # Demonstrates: AUTOINC, PRIMARY, NOT NULL, FOREIGN, INDEX,
+  #               DEFAULT, TRIGGER (two triggers on one column
+  #               is achieved with two separate columns here),
+  #               JIDX
+  # ------------------------------------------------------------
+  posts:
+    id:         integer PRIMARY NOT NULL AUTOINC(myschema.seq_post_id)
+    # FOREIGN: generates ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED.
+    # Constraint name: posts_author_id_fk
+    author_id:  integer NOT NULL FOREIGN(users.id) INDEX
+    status_id:  integer NOT NULL FOREIGN(ref_status.id)
+    title:      varchar(300) NOT NULL
+    # TRIGGER: before insert/update, call myschema.slugify()
+    # Generated trigger name: t_posts_slug_slugify
+    slug:       varchar(320) NULL TRIGGER:slugify
+    body:       text NULL
+    published:  boolean NOT NULL DEFAULT:false
+    view_count: integer NOT NULL DEFAULT:0
+    created_at: timestamptz NOT NULL DEFAULT:now()
+    updated_at: timestamptz NULL TRIGGER:set_updated_at
+    # JSON functional indexes on the metadata column
+    metadata:   jsonb NULL JIDX:category JIDX:lang
+
+  # ------------------------------------------------------------
+  # tags
+  # Demonstrates: AUTOINC, PRIMARY, NOT NULL, UNIQUE, INDEX
+  # ------------------------------------------------------------
+  tags:
+    id:   integer PRIMARY NOT NULL AUTOINC(myschema.seq_tag_id)
+    name: varchar(60) NOT NULL UNIQUE
+    slug: varchar(70) NOT NULL UNIQUE INDEX
+
+  # ------------------------------------------------------------
+  # post_tags — junction table
+  # Demonstrates: composite PRIMARY KEY using PRIMARY(<name>),
+  #               FOREIGN, multi-column UNIQUE with UNIQUE(<name>)
+  # ------------------------------------------------------------
+  post_tags:
+    # Both columns share PRIMARY(pt_pk) → composite primary key
+    post_id: integer PRIMARY(pt_pk) NOT NULL FOREIGN(posts.id)
+    tag_id:  integer PRIMARY(pt_pk) NOT NULL FOREIGN(tags.id)
+
+  # ------------------------------------------------------------
+  # comments
+  # Demonstrates: AUTOINC, PRIMARY, FOREIGN, NOT NULL, NULL,
+  #               INDEX, DEFAULT, multi-column INDEX(<name>),
+  #               array data type
+  # ------------------------------------------------------------
+  comments:
+    id:         integer PRIMARY NOT NULL AUTOINC(myschema.seq_comment_id)
+    post_id:    integer NOT NULL FOREIGN(posts.id) INDEX
+    author_id:  integer NOT NULL FOREIGN(users.id) INDEX
+    parent_id:  integer NULL FOREIGN(comments.id)
+    body:       text NOT NULL
+    upvotes:    integer NOT NULL DEFAULT:0
+    # multi-column index: both columns share INDEX(activity_idx)
+    # → CREATE INDEX comments_activity_idx_idx ON ... (created_at, author_id)
+    created_at: timestamptz NOT NULL DEFAULT:now() INDEX(activity_idx)
+    is_deleted: boolean NOT NULL DEFAULT:false INDEX(activity_idx)
+    # integer array column
+    flag_ids:   integer[] NULL
+
+  # ------------------------------------------------------------
+  # audit_log
+  # Demonstrates: __triggers — explicit, verbatim CREATE TRIGGER SQL.
+  # Use __triggers when TRIGGER: is not flexible enough:
+  #   • AFTER triggers
+  #   • statement-level triggers
+  #   • triggers with custom logic / arguments
+  # ------------------------------------------------------------
+  audit_log:
+    id:         integer PRIMARY NOT NULL AUTOINC(myschema.seq_comment_id)
+    table_name: varchar(80) NOT NULL INDEX
+    operation:  varchar(10) NOT NULL
+    changed_by: varchar(80) NULL
+    changed_at: timestamptz NOT NULL DEFAULT:now()
+    old_data:   jsonb NULL
+    new_data:   jsonb NULL
+    __triggers:
+      # AFTER trigger — cannot be expressed with TRIGGER: attribute
+      trg_audit_log_notify: |
+        CREATE TRIGGER trg_audit_log_notify
+          AFTER INSERT ON myschema.audit_log
+          FOR EACH ROW EXECUTE FUNCTION myschema.notify_audit();
+
+  # ------------------------------------------------------------
+  # products — extra type variety
+  # Demonstrates: numeric precision/scale, multi-column UNIQUE,
+  #               DEFAULT with various literal types, JIDX
+  # ------------------------------------------------------------
+  products:
+    id:          integer PRIMARY NOT NULL AUTOINC(myschema.seq_post_id)
+    sku:         varchar(40) NOT NULL UNIQUE
+    barcode:     varchar(40) NULL
+    name:        varchar(200) NOT NULL INDEX
+    description: text NULL
+    price:       numeric(12,2) NOT NULL DEFAULT:0.00
+    weight_kg:   float8 NULL
+    in_stock:    boolean NOT NULL DEFAULT:true
+    status_id:   integer NOT NULL FOREIGN(ref_status.id)
+    created_at:  timestamptz NOT NULL DEFAULT:now()
+    updated_at:  timestamptz NULL TRIGGER:set_updated_at
+    # multi-column UNIQUE: (name, status_id) must be unique together
+    # Constraint name: products_name_status_un_un
+    unique_name: varchar(200) NULL UNIQUE(name_status_un)
+    # JIDX on a jsonb attributes column
+    attributes:  jsonb NULL JIDX:brand JIDX:color JIDX:size
+

@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dcnr-postgres"            # <-- change to a unique name on (Test)PyPI
+version = "1.0.0"
+description = "PostgreSQL schema management"
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{ name = "Peter Kollath", email = "peter.kollath@gopal.home.sk" }]
+license = { text = "MIT" }
+keywords = ["database", "postgresql", "schema", "management"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://github.com/gopa810/dcnr-postgres/blob/main/README.md"
+Changelog = "https://github.com/gopa810/dcnr-postgres/blob/main/CHANGELOG.md"
+Schema_definition = "https://github.com/gopa810/dcnr-postgres/blob/main/SCHEMA_DEFINITION.md"
+
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dcnr"]
+only-include = ["src/dcnr/postgres"]
